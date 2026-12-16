@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PineTime Web Uploader</title>
+  <link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+<main>
+  <h1>PineTime Web Uploader</h1>
+  <p id="gate" class="notice" hidden></p>
+
+  <section class="panel">
+    <h2>Watch</h2>
+    <div class="row">
+      <button id="connect-btn" disabled>Connect</button>
+      <button id="disconnect-btn" disabled>Disconnect</button>
+    </div>
+    <dl class="info">
+      <dt>Device</dt><dd id="info-name">-</dd>
+      <dt>Model</dt><dd id="info-model">-</dd>
+      <dt>Firmware</dt><dd id="info-firmware">-</dd>
+      <dt>FS version</dt><dd id="info-fs-version">-</dd>
+    </dl>
+    <p class="hint">On the watch: Settings &gt; Firmware &amp; files &gt; Enabled (or Till reboot).</p>
+    <p id="status" class="status">Disconnected</p>
+  </section>
+
+  <section class="panel">
+    <h2>Upload files</h2>
+    <div class="row">
+      <label>Target directory <input id="target-dir" type="text" value="/" spellcheck="false"></label>
+    </div>
+    <div class="row">
+      <input id="file-input" type="file" multiple>
+    </div>
+    <div class="row">
+      <button id="upload-btn" disabled>Upload</button>
+    </div>
+    <ul id="upload-results" class="results"></ul>
+  </section>
+
+  <section class="panel">
+    <h2>InfiniTime resources</h2>
+    <div class="row">
+      <input id="resource-input" type="file" accept=".zip,application/zip">
+    </div>
+    <div id="resource-preview" hidden>
+      <h3>Uploads</h3>
+      <ul id="resource-uploads" class="results"></ul>
+      <h3>Deletions</h3>
+      <ul id="resource-deletes" class="results"></ul>
+    </div>
+    <div class="row">
+      <button id="apply-resources-btn" disabled>Apply resources</button>
+      <button id="verify-resources-btn" disabled>Verify resources</button>
+    </div>
+    <p id="resource-hint" class="hint" hidden></p>
+    <ul id="resource-results" class="results"></ul>
+  </section>
+
+  <section class="panel">
+    <h2>Log</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
