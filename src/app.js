@@ -2,6 +2,8 @@
 
 import { BleFsError, connectWebBluetooth, WATCH_SETTING_HINT } from "./ble-fs.js";
 import { applyResourceBundle, readFileEntry, uploadFiles, verifyResourceBundle } from "./flows.js";
+import { drawMotionPlot } from "./plot.js";
+import { CaptureBuffer, RingBuffer, samplesToCsv } from "./sensors.js";
 import { parseResourceManifest } from "./zip.js";
 
 const $ = (id) => document.getElementById(id);
@@ -13,6 +15,19 @@ const state = {
   busy: false,
   resourceBundle: null,
   resourceError: null,
+  sensors: null,
+  sensor: {
+    motion: null,
+    steps: null,
+    battery: null,
+    heartRate: null,
+    availability: { motion: false, steps: false, battery: false, heartRate: false },
+    counts: { motion: 0, steps: 0, battery: 0, heartRate: 0 },
+  },
+  live: new RingBuffer(300),
+  capture: new CaptureBuffer(),
+  captureTimer: null,
+  plotFrame: null,
 };
 
 export function log(message) {
@@ -62,6 +77,11 @@ function updateControls() {
     hint.hidden = true;
     hint.textContent = "";
   }
+  $("sensors-refresh-btn").disabled = !state.connected || state.busy || !state.sensors;
+  $("capture-start-btn").disabled =
+    !state.connected || !state.sensor.availability.motion || state.capture.recording;
+  $("capture-stop-btn").disabled = !state.capture.recording;
+  $("capture-download-btn").disabled = state.capture.count === 0;
 }
 
 function applyGate() {
@@ -201,9 +221,208 @@ function renderVerifyResults(entries) {
   }));
 }
 
+function nowMs() {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+function renderSensorAvailability() {
+  const el = $("sensor-availability");
+  if (!state.connected) {
+    el.textContent = "Not connected";
+    return;
+  }
+  const a = state.sensor.availability;
+  const available = [];
+  const unavailable = [];
+  for (const [key, label] of [
+    ["motion", "Motion"],
+    ["steps", "Steps"],
+    ["battery", "Battery"],
+    ["heartRate", "Heart rate"],
+  ]) {
+    (a[key] ? available : unavailable).push(label);
+  }
+  if (available.length === 0) {
+    el.textContent = "No sensors available on this watch";
+  } else {
+    el.textContent =
+      `Available: ${available.join(", ")}` +
+      (unavailable.length > 0 ? ` — unavailable: ${unavailable.join(", ")}` : "");
+  }
+}
+
+function renderSensorReadouts() {
+  const m = state.sensor.motion;
+  $("sensor-x").textContent = m ? `${m.x} (${m.xG.toFixed(3)} g)` : "-";
+  $("sensor-y").textContent = m ? `${m.y} (${m.yG.toFixed(3)} g)` : "-";
+  $("sensor-z").textContent = m ? `${m.z} (${m.zG.toFixed(3)} g)` : "-";
+  $("sensor-steps").textContent = state.sensor.steps != null ? String(state.sensor.steps) : "-";
+  $("sensor-battery").textContent = state.sensor.battery != null ? `${state.sensor.battery} %` : "-";
+  $("sensor-hr").textContent = state.sensor.heartRate != null ? `${state.sensor.heartRate} bpm` : "-";
+  $("sensor-hr-hint").hidden = !(
+    state.connected &&
+    state.sensor.availability.heartRate &&
+    state.sensor.heartRate == null
+  );
+  const stream = $("sensor-stream");
+  if (state.connected) {
+    const c = state.sensor.counts;
+    stream.hidden = false;
+    stream.textContent = `Notifications received: motion ${c.motion} · steps ${c.steps} · battery ${c.battery} · heart rate ${c.heartRate}`;
+  } else {
+    stream.hidden = true;
+    stream.textContent = "";
+  }
+}
+
+function schedulePlot() {
+  if (typeof requestAnimationFrame !== "function") return;
+  if (state.plotFrame != null) return;
+  state.plotFrame = requestAnimationFrame(() => {
+    state.plotFrame = null;
+    drawMotionPlot($("motion-plot"), state.live.toArray());
+  });
+}
+
+function renderCaptureStatus() {
+  const el = $("capture-status");
+  const cap = state.capture;
+  const seconds = (cap.durationMs(nowMs()) / 1000).toFixed(1);
+  if (cap.recording) {
+    el.textContent = `Capturing: ${cap.count} sample(s) · ${seconds} s${cap.full ? " (buffer full)" : ""}`;
+  } else if (cap.count > 0) {
+    el.textContent = `Stopped: ${cap.count} sample(s) · ${seconds} s`;
+  } else {
+    el.textContent = "No capture";
+  }
+}
+
+function onMotion(values) {
+  state.sensor.counts.motion++;
+  state.sensor.motion = values;
+  const t = nowMs();
+  state.live.push({ t, x: values.x, y: values.y, z: values.z });
+  if (state.capture.recording) {
+    state.capture.add({ x: values.x, y: values.y, z: values.z }, t);
+    renderCaptureStatus();
+  }
+  renderSensorReadouts();
+  schedulePlot();
+}
+
+function onSteps(value) {
+  state.sensor.counts.steps++;
+  state.sensor.steps = value;
+  renderSensorReadouts();
+}
+
+function onBattery(value) {
+  state.sensor.counts.battery++;
+  state.sensor.battery = value;
+  renderSensorReadouts();
+}
+
+function onHeartRate(value) {
+  state.sensor.counts.heartRate++;
+  state.sensor.heartRate = value;
+  renderSensorReadouts();
+}
+
+function onAvailability(availability) {
+  state.sensor.availability = availability;
+  renderSensorAvailability();
+  updateControls();
+}
+
+function resetSensors() {
+  if (state.sensors) {
+    const sensors = state.sensors;
+    state.sensors = null;
+    sensors.stop().catch((err) => log(`Stopping sensors failed: ${err?.message ?? err}`));
+  }
+  state.sensor = {
+    motion: null,
+    steps: null,
+    battery: null,
+    heartRate: null,
+    availability: { motion: false, steps: false, battery: false, heartRate: false },
+    counts: { motion: 0, steps: 0, battery: 0, heartRate: 0 },
+  };
+  state.live.clear();
+  if (state.capture.recording) {
+    state.capture.stop(nowMs());
+  }
+  if (state.captureTimer != null) {
+    clearInterval(state.captureTimer);
+    state.captureTimer = null;
+  }
+  renderSensorAvailability();
+  renderSensorReadouts();
+  renderCaptureStatus();
+  schedulePlot();
+  updateControls();
+}
+
+function startCapture() {
+  if (!state.sensors || !state.sensor.availability.motion) return;
+  if (state.capture.recording) return;
+  state.capture.start(nowMs());
+  if (state.captureTimer == null) state.captureTimer = setInterval(renderCaptureStatus, 200);
+  log("Motion capture started");
+  renderCaptureStatus();
+  updateControls();
+}
+
+function stopCapture() {
+  if (!state.capture.recording) return;
+  state.capture.stop(nowMs());
+  if (state.captureTimer != null) {
+    clearInterval(state.captureTimer);
+    state.captureTimer = null;
+  }
+  log(`Motion capture stopped: ${state.capture.count} sample(s)`);
+  renderCaptureStatus();
+  updateControls();
+}
+
+function downloadCsv() {
+  if (state.capture.count === 0) return;
+  const csv = samplesToCsv(state.capture.samples);
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  anchor.href = url;
+  anchor.download = `pinetime-motion-${stamp}.csv`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  log(`Exported ${state.capture.count} sample(s) to CSV`);
+}
+
+async function onRefreshSensors() {
+  if (!state.sensors || state.busy) return;
+  state.busy = true;
+  updateControls();
+  try {
+    log("Refreshing sensor values…");
+    await state.sensors.refresh();
+    log("Sensor values refreshed");
+  } catch (err) {
+    log(`Sensor refresh failed: ${err?.message ?? err}`);
+  } finally {
+    state.busy = false;
+    updateControls();
+  }
+}
+
 function handleDisconnect() {
   state.connected = false;
   state.client = null;
+  resetSensors();
   setDeviceInfo({});
   setStatus("Disconnected");
   updateControls();
@@ -215,12 +434,26 @@ async function onConnect() {
   setStatus("Connecting…");
   updateControls();
   try {
-    const client = await connectWebBluetooth({ onLog: log, onDisconnect: handleDisconnect });
+    const { client, sensors } = await connectWebBluetooth({
+      onLog: log,
+      onDisconnect: handleDisconnect,
+      onDeviceDisconnect: handleDisconnect,
+      onMotion,
+      onSteps,
+      onBattery,
+      onHeartRate,
+      onAvailability,
+    });
     state.client = client;
+    state.sensors = sensors;
     state.connected = true;
     setDeviceInfo(client.deviceInfo);
     setStatus(`Connected to ${client.deviceInfo?.name ?? "InfiniTime"}`);
     log(`Connected. FS version ${client.version}`);
+    renderSensorAvailability();
+    renderSensorReadouts();
+    renderCaptureStatus();
+    schedulePlot();
   } catch (err) {
     state.client = null;
     state.connected = false;
@@ -355,10 +588,32 @@ async function onVerifyResources() {
   }
 }
 
+function wireTabs() {
+  const tabs = [
+    { tab: "tab-assets", panel: "panel-assets" },
+    { tab: "tab-sensors", panel: "panel-sensors" },
+  ];
+  const select = (id) => {
+    for (const t of tabs) {
+      const active = t.tab === id;
+      $(t.tab).classList.toggle("active", active);
+      $(t.tab).setAttribute("aria-selected", active ? "true" : "false");
+      $(t.panel).hidden = !active;
+    }
+    if (id === "tab-sensors") schedulePlot();
+  };
+  for (const t of tabs) $(t.tab).addEventListener("click", () => select(t.tab));
+  select("tab-assets");
+}
+
 if (typeof document !== "undefined") {
   const gateOk = applyGate();
   $("connect-btn").addEventListener("click", onConnect);
   $("disconnect-btn").addEventListener("click", onDisconnect);
+  $("sensors-refresh-btn").addEventListener("click", onRefreshSensors);
+  $("capture-start-btn").addEventListener("click", startCapture);
+  $("capture-stop-btn").addEventListener("click", stopCapture);
+  $("capture-download-btn").addEventListener("click", downloadCsv);
   $("upload-btn").addEventListener("click", onUpload);
   $("resource-input").addEventListener("change", onResourceSelected);
   $("apply-resources-btn").addEventListener("click", onApplyResources);
@@ -367,6 +622,10 @@ if (typeof document !== "undefined") {
     const files = Array.from($("file-input").files ?? []);
     log(files.length === 0 ? "File selection cleared." : `Selected ${files.length} file(s): ${files.map((f) => f.name).join(", ")}`);
   });
+  wireTabs();
+  renderSensorAvailability();
+  renderSensorReadouts();
+  renderCaptureStatus();
   updateControls();
   log(gateOk ? "Ready. Connect to an InfiniTime watch." : "Browser gate: connection disabled.");
   if (gateOk) {

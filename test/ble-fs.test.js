@@ -8,6 +8,11 @@ import {
   explainBleError,
 } from "../src/ble-fs.js";
 import { Cmd, FsStatusError } from "../src/protocol.js";
+import {
+  MOTION_SERVICE_UUID,
+  HEART_RATE_SERVICE_UUID,
+  BATTERY_SERVICE_UUID,
+} from "../src/sensors-ble.js";
 import { createFakeWatch, gattError, response21, statusResponse } from "./fake-watch.js";
 
 const bytes = (n, fill = 0) => new Uint8Array(n).fill(fill);
@@ -492,13 +497,22 @@ function makeFakeDevice({ disconnectListener } = {}) {
 test("connectWebBluetooth requests InfiniTime devices and initializes the client", async () => {
   const { bluetooth, calls } = fakeBluetooth();
   const logs = [];
-  const client = await connectWebBluetooth({ bluetooth, onLog: (m) => logs.push(m) });
+  const { client, sensors } = await connectWebBluetooth({ bluetooth, onLog: (m) => logs.push(m) });
   assert.deepEqual(calls.requestDevice.filters, [{ namePrefix: "InfiniTime" }]);
-  assert.deepEqual(calls.requestDevice.optionalServices, [0xfebb, 0x180a]);
+  assert.deepEqual(calls.requestDevice.optionalServices, [
+    0xfebb,
+    0x180a,
+    MOTION_SERVICE_UUID,
+    HEART_RATE_SERVICE_UUID,
+    BATTERY_SERVICE_UUID,
+  ]);
   assert.equal(client.version, 4);
   assert.equal(client.deviceInfo.model, "PineTime");
   assert.equal(client.deviceInfo.firmware, "1.16.1");
   assert.equal(client.connected, true);
+  // fake device has no sensor services: monitor still exists, all sensors unavailable
+  assert.ok(sensors);
+  assert.deepEqual(sensors.availability, { motion: false, steps: false, battery: false, heartRate: false });
 });
 
 test("connectWebBluetooth retries a transient GATT connection failure", async () => {
@@ -516,7 +530,7 @@ test("connectWebBluetooth retries a transient GATT connection failure", async ()
   };
   const { bluetooth } = fakeBluetooth({ device });
   const logs = [];
-  const client = await connectWebBluetooth({ bluetooth, onLog: (m) => logs.push(m), connectRetryDelayMs: 1 });
+  const { client } = await connectWebBluetooth({ bluetooth, onLog: (m) => logs.push(m), connectRetryDelayMs: 1 });
   assert.equal(calls, 3);
   assert.equal(client.connected, true);
   assert.equal(logs.filter((l) => /retrying/.test(l)).length, 2);

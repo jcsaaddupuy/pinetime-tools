@@ -27,37 +27,72 @@
     <p id="status" class="status">Disconnected</p>
   </section>
 
-  <section class="panel">
-    <h2>Upload files</h2>
-    <div class="row">
-      <label>Target directory <input id="target-dir" type="text" value="/" spellcheck="false"></label>
-    </div>
-    <div class="row">
-      <input id="file-input" type="file" multiple>
-    </div>
-    <div class="row">
-      <button id="upload-btn" disabled>Upload</button>
-    </div>
-    <ul id="upload-results" class="results"></ul>
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button id="tab-assets" role="tab" aria-controls="panel-assets" aria-selected="true" class="tab active">Assets</button>
+    <button id="tab-sensors" role="tab" aria-controls="panel-sensors" aria-selected="false" class="tab">Sensors</button>
+  </nav>
+
+  <section id="panel-assets" role="tabpanel" aria-labelledby="tab-assets">
+    <section class="panel">
+      <h2>Upload files</h2>
+      <div class="row">
+        <label>Target directory <input id="target-dir" type="text" value="/" spellcheck="false"></label>
+      </div>
+      <div class="row">
+        <input id="file-input" type="file" multiple>
+      </div>
+      <div class="row">
+        <button id="upload-btn" disabled>Upload</button>
+      </div>
+      <ul id="upload-results" class="results"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>InfiniTime resources</h2>
+      <div class="row">
+        <input id="resource-input" type="file" accept=".zip,application/zip">
+      </div>
+      <div id="resource-preview" hidden>
+        <h3>Uploads</h3>
+        <ul id="resource-uploads" class="results"></ul>
+        <h3>Deletions</h3>
+        <ul id="resource-deletes" class="results"></ul>
+      </div>
+      <div class="row">
+        <button id="apply-resources-btn" disabled>Apply resources</button>
+        <button id="verify-resources-btn" disabled>Verify resources</button>
+      </div>
+      <p id="resource-hint" class="hint" hidden></p>
+      <ul id="resource-results" class="results"></ul>
+    </section>
   </section>
 
-  <section class="panel">
-    <h2>InfiniTime resources</h2>
-    <div class="row">
-      <input id="resource-input" type="file" accept=".zip,application/zip">
-    </div>
-    <div id="resource-preview" hidden>
-      <h3>Uploads</h3>
-      <ul id="resource-uploads" class="results"></ul>
-      <h3>Deletions</h3>
-      <ul id="resource-deletes" class="results"></ul>
-    </div>
-    <div class="row">
-      <button id="apply-resources-btn" disabled>Apply resources</button>
-      <button id="verify-resources-btn" disabled>Verify resources</button>
-    </div>
-    <p id="resource-hint" class="hint" hidden></p>
-    <ul id="resource-results" class="results"></ul>
+  <section id="panel-sensors" role="tabpanel" aria-labelledby="tab-sensors" hidden>
+    <section class="panel" id="sensors-panel">
+      <h2>Sensors</h2>
+      <p id="sensor-availability" class="status">Not connected</p>
+      <p id="sensor-stream" class="hint" hidden></p>
+      <dl class="info">
+        <dt>Motion X</dt><dd id="sensor-x">-</dd>
+        <dt>Motion Y</dt><dd id="sensor-y">-</dd>
+        <dt>Motion Z</dt><dd id="sensor-z">-</dd>
+        <dt>Steps</dt><dd id="sensor-steps">-</dd>
+        <dt>Battery</dt><dd id="sensor-battery">-</dd>
+        <dt>Heart rate</dt><dd id="sensor-hr">-</dd>
+      </dl>
+      <p id="sensor-hr-hint" class="hint" hidden>No heart-rate data yet. On the watch, open the Heart rate app or enable Settings &gt; Heart rate background measurement.</p>
+      <div class="plot-row">
+        <canvas id="motion-plot" height="160"></canvas>
+        <div class="legend"><span class="x">X</span><span class="y">Y</span><span class="z">Z</span></div>
+      </div>
+      <div class="row">
+        <button id="sensors-refresh-btn" disabled>Refresh sensors</button>
+        <button id="capture-start-btn" disabled>Start capture</button>
+        <button id="capture-stop-btn" disabled>Stop capture</button>
+        <button id="capture-download-btn" disabled>Download CSV</button>
+      </div>
+      <p id="capture-status" class="status">No capture</p>
+    </section>
   </section>
 
   <section class="panel">

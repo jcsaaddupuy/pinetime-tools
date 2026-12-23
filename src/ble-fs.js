@@ -24,6 +24,13 @@ import {
   parentDir,
   isWriteResponseSuccess,
 } from "./protocol.js";
+import {
+  SensorMonitor,
+  createWebBluetoothSensorTransport,
+  MOTION_SERVICE_UUID,
+  HEART_RATE_SERVICE_UUID,
+  BATTERY_SERVICE_UUID,
+} from "./sensors-ble.js";
 
 export const WATCH_SETTING_HINT =
   'On the watch: Settings > Firmware & files > Enabled (or Till reboot).';
@@ -528,6 +535,13 @@ export async function connectWebBluetooth({
   connectAttempts = 5,
   connectRetryDelayMs,
   connectRetryDelaysMs = [400, 800, 1500, 2500],
+  requireFs = true,
+  onDeviceDisconnect = () => {},
+  onMotion = () => {},
+  onSteps = () => {},
+  onBattery = () => {},
+  onHeartRate = () => {},
+  onAvailability = () => {},
   ...clientOptions
 } = {}) {
   if (!bluetooth) {
@@ -537,7 +551,15 @@ export async function connectWebBluetooth({
   try {
     device = await bluetooth.requestDevice({
       filters: [{ namePrefix: "InfiniTime" }],
-      optionalServices: [FS_SERVICE_UUID, DEVICE_INFO_SERVICE_UUID],
+      optionalServices: requireFs
+        ? [
+            FS_SERVICE_UUID,
+            DEVICE_INFO_SERVICE_UUID,
+            MOTION_SERVICE_UUID,
+            HEART_RATE_SERVICE_UUID,
+            BATTERY_SERVICE_UUID,
+          ]
+        : [DEVICE_INFO_SERVICE_UUID, MOTION_SERVICE_UUID, HEART_RATE_SERVICE_UUID, BATTERY_SERVICE_UUID],
     });
   } catch (err) {
     if (err?.name === "NotFoundError") {
@@ -547,9 +569,6 @@ export async function connectWebBluetooth({
   }
 
   let server;
-  let service;
-  let versionChar;
-  let transferChar;
   try {
     const delays =
       connectRetryDelayMs != null
@@ -560,9 +579,6 @@ export async function connectWebBluetooth({
       delays,
       onLog,
     });
-    service = await server.getPrimaryService(FS_SERVICE_UUID);
-    versionChar = await service.getCharacteristic(FS_VERSION_CHAR_UUID);
-    transferChar = await service.getCharacteristic(FS_TRANSFER_CHAR_UUID);
   } catch (err) {
     try {
       device.gatt.disconnect();
@@ -573,51 +589,90 @@ export async function connectWebBluetooth({
   }
 
   const disconnectListeners = [];
-  device.addEventListener("gattserverdisconnected", () => {
-    for (const cb of disconnectListeners) cb();
-  });
+  let client = null;
 
-  const transport = {
-    async write(bytes) {
-      await transferChar.writeValueWithResponse(bytes);
-    },
-    async subscribe(callback) {
-      const handler = (event) => {
-        const value = event.target.value;
-        callback(toU8(value));
-      };
-      transferChar.addEventListener("characteristicvaluechanged", handler);
-      await transferChar.startNotifications();
-    },
-    async readVersion() {
-      return toU8(await versionChar.readValue());
-    },
-    async readDeviceInfo() {
-      const info = { name: device.name ?? "InfiniTime" };
-      try {
-        const infoService = await server.getPrimaryService(DEVICE_INFO_SERVICE_UUID);
-        info.model = decodeText(await (await infoService.getCharacteristic(MODEL_CHAR_UUID)).readValue());
-        info.firmware = decodeText(
-          await (await infoService.getCharacteristic(FIRMWARE_CHAR_UUID)).readValue(),
-        );
-      } catch (err) {
-        onLog(`Device info service unavailable: ${err?.message ?? err}`);
-      }
-      return info;
-    },
-    onDisconnect(cb) {
-      disconnectListeners.push(cb);
-    },
-    disconnect() {
+  if (requireFs) {
+    let versionChar;
+    let transferChar;
+    try {
+      const service = await server.getPrimaryService(FS_SERVICE_UUID);
+      versionChar = await service.getCharacteristic(FS_VERSION_CHAR_UUID);
+      transferChar = await service.getCharacteristic(FS_TRANSFER_CHAR_UUID);
+    } catch (err) {
       try {
         device.gatt.disconnect();
       } catch {
         // ignore
       }
-    },
-  };
+      throw explainBleError(err, "connect to the watch");
+    }
 
-  const client = new BleFsClient({ transport, onLog, ...clientOptions });
-  await client.init();
-  return client;
+    const transport = {
+      async write(bytes) {
+        await transferChar.writeValueWithResponse(bytes);
+      },
+      async subscribe(callback) {
+        const handler = (event) => {
+          const value = event.target.value;
+          callback(toU8(value));
+        };
+        transferChar.addEventListener("characteristicvaluechanged", handler);
+        await transferChar.startNotifications();
+      },
+      async readVersion() {
+        return toU8(await versionChar.readValue());
+      },
+      async readDeviceInfo() {
+        const info = { name: device.name ?? "InfiniTime" };
+        try {
+          const infoService = await server.getPrimaryService(DEVICE_INFO_SERVICE_UUID);
+          info.model = decodeText(await (await infoService.getCharacteristic(MODEL_CHAR_UUID)).readValue());
+          info.firmware = decodeText(
+            await (await infoService.getCharacteristic(FIRMWARE_CHAR_UUID)).readValue(),
+          );
+        } catch (err) {
+          onLog(`Device info service unavailable: ${err?.message ?? err}`);
+        }
+        return info;
+      },
+      onDisconnect(cb) {
+        disconnectListeners.push(cb);
+      },
+      disconnect() {
+        try {
+          device.gatt.disconnect();
+        } catch {
+          // ignore
+        }
+      },
+    };
+
+    client = new BleFsClient({ transport, onLog, ...clientOptions });
+    await client.init();
+  }
+
+  device.addEventListener("gattserverdisconnected", () => {
+    for (const cb of disconnectListeners) cb();
+    onDeviceDisconnect();
+  });
+
+  let sensors = null;
+  try {
+    const sensorTransport = createWebBluetoothSensorTransport(server, { onLog });
+    sensors = new SensorMonitor({
+      transport: sensorTransport,
+      onLog,
+      onMotion,
+      onSteps,
+      onBattery,
+      onHeartRate,
+      onAvailability,
+    });
+    await sensors.start();
+  } catch (err) {
+    onLog(`Sensors unavailable: ${err?.message ?? err}`);
+    sensors = null;
+  }
+
+  return { client, sensors };
 }
