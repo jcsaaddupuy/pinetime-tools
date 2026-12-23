@@ -93,10 +93,14 @@ test("writeFile uploads header + chunks with locally tracked offsets and progres
   const progress = [];
   const res = await client.writeFile("/fonts/data.bin", data, { onProgress: (sent, total) => progress.push([sent, total]) });
 
-  assert.deepEqual(res, { path: "/fonts/data.bin", bytesWritten: 300, chunkSize: 240 });
-  assert.deepEqual(watch.chunkOffsets(), [0, 240]);
-  assert.deepEqual(watch.chunkLengths(), [240, 60]);
-  assert.deepEqual(progress, [[240, 300], [300, 300]]);
+  assert.deepEqual(res, { path: "/fonts/data.bin", bytesWritten: 300, chunkSize: 160 });
+  assert.deepEqual(watch.chunkOffsets(), [0, 160]);
+  assert.deepEqual(watch.chunkLengths(), [160, 140]);
+  assert.deepEqual(progress, [[160, 300], [300, 300]]);
+  // every write stays inside a single ATT write at MTU 185 (payload 182)
+  for (const packet of watch.writesOf(Cmd.WRITE_DATA)) {
+    assert.ok(packet.length <= 172, `chunk packet ${packet.length} bytes must fit one ATT write`);
+  }
   assert.deepEqual([...watch.file("/fonts/data.bin")], [...data]);
   // parent dir created before header
   const commands = watch.state.writes.map((p) => p[0]);
@@ -117,7 +121,7 @@ test("writeFile handles an empty file with header only and freespace 0", async (
 test("writeFile halves chunk size on GATT write rejection and resumes at same offset", async () => {
   const watch = createFakeWatch({
     writeError: (packet) => {
-      if (packet[0] === Cmd.WRITE_DATA && new DataView(packet.buffer).getUint32(8, true) > 150) {
+      if (packet[0] === Cmd.WRITE_DATA && new DataView(packet.buffer).getUint32(8, true) > 100) {
         return gattError();
       }
       return null;
@@ -127,12 +131,12 @@ test("writeFile halves chunk size on GATT write rejection and resumes at same of
   await client.init();
   const data = Uint8Array.from({ length: 300 }, (_, i) => i % 256);
   const res = await client.writeFile("/data.bin", data);
-  assert.equal(res.chunkSize, 120);
-  // attempt 1 at 240 bytes is rejected, then retried at the same offset with 120
-  assert.deepEqual(watch.chunkOffsets(), [0, 0, 120, 240]);
-  assert.deepEqual(watch.chunkLengths(), [240, 120, 120, 60]);
+  assert.equal(res.chunkSize, 80);
+  // attempt 1 at 160 bytes is rejected, then retried at the same offset with 80
+  assert.deepEqual(watch.chunkOffsets(), [0, 0, 80, 160, 240]);
+  assert.deepEqual(watch.chunkLengths(), [160, 80, 80, 80, 60]);
   assert.deepEqual([...watch.file("/data.bin")], [...data]);
-  assert.ok(logs.some((l) => /reducing chunk to 120/.test(l)));
+  assert.ok(logs.some((l) => /reducing chunk to 80/.test(l)));
 });
 
 test("writeFile waits for the GATT write promise before the next command (notification-before-write race)", async () => {
@@ -142,7 +146,7 @@ test("writeFile waits for the GATT write promise before the next command (notifi
   const data = Uint8Array.from({ length: 300 }, (_, i) => i % 256);
   const res = await client.writeFile("/data.bin", data);
   assert.equal(res.bytesWritten, 300);
-  assert.deepEqual(watch.chunkOffsets(), [0, 240]);
+  assert.deepEqual(watch.chunkOffsets(), [0, 160]);
   assert.deepEqual([...watch.file("/data.bin")], [...data]);
   // no write was rejected as concurrent
   assert.equal(watch.writesOf(Cmd.WRITE_DATA).length, 2);
@@ -186,7 +190,7 @@ test("writeFile aborts when minimum chunk size is still rejected", async () => {
     assert.equal(e.hint, WATCH_SETTING_HINT);
     return true;
   });
-  // attempted 240, 120, 60, 30, 15, 8 and gave up
+  // attempted chunk sizes 160, 80, 40, 20, 10, 8 and gave up
   assert.equal(watch.writesOf(Cmd.WRITE_DATA).length, 6);
 });
 
@@ -236,7 +240,7 @@ test("writeFile treats InfiniTime 1.16.1 uninitialized 0x00 write status as succ
   const data = Uint8Array.from({ length: 300 }, (_, i) => i % 256);
   const res = await client.writeFile("/fonts/teko.bin", data);
   assert.equal(res.bytesWritten, 300);
-  assert.deepEqual(watch.chunkOffsets(), [0, 240]);
+  assert.deepEqual(watch.chunkOffsets(), [0, 160]);
   assert.deepEqual([...watch.file("/fonts/teko.bin")], [...data]);
   const warnings = logs.filter((l) => /non-standard success status 0x00/.test(l));
   assert.equal(warnings.length, 1, "warns once about the firmware quirk");

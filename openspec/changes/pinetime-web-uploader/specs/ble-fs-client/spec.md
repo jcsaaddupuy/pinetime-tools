@@ -55,11 +55,11 @@ The app SHALL send at most one BLE FS command at a time and MUST wait for the ma
 - **THEN** the app does not resolve the pending request with it and reports the mismatch
 
 ### Requirement: Adaptive chunk sizing
-The app SHALL pace each `0x22` data chunk between 12 and 252 bytes total, starting with 240 data bytes, and MUST reduce chunk size on write failure and retry from the last acknowledged offset.
+The app SHALL pace each `0x22` data chunk between 12 and 172 bytes total, starting with 160 data bytes so each packet fits a single ATT write at the macOS Chrome MTU (185), and MUST reduce chunk size on write failure and retry from the last acknowledged offset.
 
 #### Scenario: Large write accepted
-- **WHEN** the watch accepts a 252-byte `0x22` packet
-- **THEN** subsequent chunks keep using 240 data bytes
+- **WHEN** the watch accepts a 172-byte `0x22` packet
+- **THEN** subsequent chunks keep using 160 data bytes
 
 #### Scenario: Write fails at current chunk size
 - **WHEN** the browser rejects a `0x22` write of the current size with a GATT error

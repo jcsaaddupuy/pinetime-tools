@@ -114,13 +114,16 @@ export class BleFsClient {
   constructor({
     transport,
     timeoutMs = 5000,
-    initialChunkSize = 240,
+    initialChunkSize = 160,
     minChunkSize = 8,
     onLog = () => {},
     onDisconnect = () => {},
   }) {
-    if (!Number.isInteger(initialChunkSize) || initialChunkSize < 8 || initialChunkSize > 241) {
-      throw new RangeError("initialChunkSize must be an integer between 8 and 241");
+    // Keep 12 + initialChunkSize <= 172 so each 0x22 packet fits one ATT write at
+    // the ATT MTU 185 macOS Chrome negotiates with InfiniTime. Larger packets make
+    // Chrome use write-long, which InfiniTime 1.16.1 corrupts past the first fragment.
+    if (!Number.isInteger(initialChunkSize) || initialChunkSize < 8 || initialChunkSize > 170) {
+      throw new RangeError("initialChunkSize must be an integer between 8 and 170");
     }
     if (!Number.isInteger(minChunkSize) || minChunkSize < 1 || minChunkSize > initialChunkSize) {
       throw new RangeError("minChunkSize must be between 1 and initialChunkSize");
